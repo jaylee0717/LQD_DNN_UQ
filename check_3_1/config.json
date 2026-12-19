@@ -1,0 +1,62 @@
+{
+  "output_dir": "check_3_1",
+  "source_dir": "C:\\Users\\JayLee\\Desktop\\Supplementary_Code\\LQD_DNN",
+  "replications": 3,
+  "n_values": [
+    200
+  ],
+  "sigma_values": [
+    0.05,
+    0.1,
+    0.2
+  ],
+  "length_values": [
+    0.1,
+    0.2,
+    0.4
+  ],
+  "baseline_n": 500,
+  "baseline_sigma": 0.1,
+  "baseline_length": 0.2,
+  "m": 3,
+  "k": 100,
+  "pdf_family": "normal",
+  "eps": 0.001,
+  "z_min": -6.0,
+  "z_max": 6.0,
+  "n_z": 400,
+  "density_mix": 0.1,
+  "test_fraction": 0.2,
+  "hidden_dim": 128,
+  "depth": 3,
+  "activation": "relu",
+  "dropout": 0.1,
+  "l2": 1e-06,
+  "tune": false,
+  "tuning_depths": [
+    3,
+    4,
+    5
+  ],
+  "tuning_dropouts": [
+    0.1,
+    0.15,
+    0.2
+  ],
+  "tuning_l2": [
+    1e-05,
+    1e-06
+  ],
+  "tuning_epochs": 200,
+  "tuning_patience": 15,
+  "tuning_replicate": 1000003,
+  "epochs": 300,
+  "batch_size": 64,
+  "patience": 20,
+  "mc_passes": 100,
+  "seed": 42,
+  "example_subjects": 3,
+  "plot_replicates": 1,
+  "data_only": false,
+  "note": "Sweeps are one-factor-at-a-time, with common innovations per replicate. Y epistemic bands use dropout only; Y predictive bands additionally include an estimated independent normal residual at each quantile; alpha bands are pointwise MC-dropout normal approximations. No simultaneous-curve coverage claims. Results are LQD-space metrics. PDFs use the selected pdf_family (normal by default; skew-normal optional), with 3-6 components per density. Uniform mixing uses 1/(z_max-z_min). When enabled, hyperparameters are selected ONCE for each distinct DGP using a separate generated tuning dataset, validation_split=0.2 within the representative dataset's training subset, and the minimum validation MSE. Identical baseline conditions share a cache. Per-replication time_total_s excludes one-time hyperparameter tuning; time_total_amortized_s adds the tuning cost divided by replications only for the first condition using each cached selection."
+}
