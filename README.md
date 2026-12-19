@@ -1,4 +1,4 @@
-# LQD-DNN
+# LQD-DNN-UQ
 
 Simulation code for distribution-on-distribution regression using deep neural networks and the log quantile density (LQD) transformation. For a quantile function $Q$, the LQD is $\psi(p)=\log Q'(p)$. The model uses Monte Carlo dropout to quantify uncertainty in the estimated response and coefficient functions.
 

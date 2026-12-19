@@ -1,18 +1,34 @@
-# Local Python and R environments
+# Python
 .venv/
 venv/
 __pycache__/
 *.py[cod]
+.ipynb_checkpoints/
+
+# R
 .Rhistory
 .RData
+.Ruserdata
 .Rproj.user/
+
+# Editors and operating systems
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
 
-# Generated outputs from the simulation and comparison commands
+# Simulation outputs
 /Results/
 /Simulations/section31_timing_results/
 /Simulations/section_3_2_three_scenarios_results/
+/Simulations/section_3_2_dnn_results/
 /checks/
 /check_3_1/
 /check_3_2/
+
+# External third-party code
+sourceDORgen*.R
+run_dorqf_native_sim1.R
+
+# Archives
+*.zip
