@@ -1,0 +1,10 @@
+# Tested with CPython 3.12. Use a new virtual environment.
+# R and the two DORQF scripts are separate dependencies for Section 3.2.
+KDEpy==1.1.12
+keras==3.16.0
+matplotlib==3.10.8
+numpy==2.3.5
+pandas==2.2.3
+scikit-learn==1.8.0
+scipy==1.17.0
+tensorflow==2.22.0

@@ -1,0 +1,18 @@
+# Local Python and R environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+Thumbs.db
+
+# Generated outputs from the simulation and comparison commands
+/Results/
+/Simulations/section31_timing_results/
+/Simulations/section_3_2_three_scenarios_results/
+/checks/
+/check_3_1/
+/check_3_2/

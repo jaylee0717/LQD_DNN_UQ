@@ -7,8 +7,9 @@ intervals. DNN uses original training.train_model + MC dropout, DORQF uses
 original DOR.est projected coefficient draws through thin R bridge.
 
 Use --data-only to check the generators without TensorFlow or R.
-Place sourceDORgen.R in DORQF/. The bridge run_dorqf_native_sim1.R can live
-in Simulations/ or DORQF/. Use --r-bridge and --r-author to set explicit paths.
+Use --dnn-only for DNN fits without R. Paired runs require separately obtained
+R files. Pass --r-bridge and --r-author to keep both outside this repository.
+The estimator must return projected coefficient draws in fit$betagenmat.
 
 LQD_DNN supplies input formatting, simpleQQ training, quantile reconstruction
 and coverage metrics. This study uses paired Beta predictors and GP residuals,
@@ -137,7 +138,8 @@ def fit_dnn(
 
 
 def plot_example(p, test, preds, output):
-    fig, axes = plt.subplots(1, 2, figsize=(12, 3.8), sharey=True)
+    fig, axes = plt.subplots(1, len(preds), figsize=(6 * len(preds), 3.8), sharey=True)
+    axes = np.atleast_1d(axes)
     for ax, (model, entry) in zip(axes, preds.items()):
         ax.plot(p, test["mu"][0], lw=1.7, color="black", label="True conditional mean LQD")
         ax.plot(p, entry["point"][0], lw=1.7, ls="--", color="tab:blue", label="Estimated mean")
@@ -202,7 +204,7 @@ def validate_args(ap, args):
     args.output_dir = (
         Path(args.output_dir).resolve()
         if args.output_dir
-        else here / "section_3_2_three_scenarios_results"
+        else here / ("section_3_2_dnn_results" if args.dnn_only else "section_3_2_three_scenarios_results")
     )
     args.source_dir = (
         Path(args.source_dir).resolve() if args.source_dir else here.parent / "LQD_DNN"
@@ -232,20 +234,25 @@ def get_args():
     ap.add_argument("--seed", type=int, default=20261018)
     ap.add_argument("--sigma", type=float, default=0.15)
     ap.add_argument("--gp-length-scale", type=float, default=0.2)
-    ap.add_argument("--mc-passes", type=int, default=100)
+    ap.add_argument("--mc-passes", type=int, default=500)
     ap.add_argument("--dorqf-draws", type=int, default=2000)
     ap.add_argument("--r-degrees", default="3,4,5")
     ap.add_argument("--r-fixed-degree", type=int, default=-1)
     ap.add_argument("--rscript", default="Rscript", help="Rscript executable name or full path")
-    ap.add_argument("--r-author", default=None)
-    ap.add_argument("--r-bridge", default=None)
+    ap.add_argument("--r-author", default=None,
+                    help="External R estimator returning betares and betagenmat")
+    ap.add_argument("--r-bridge", default=None, help="External R bridge script")
     ap.add_argument(
         "--source-dir",
         default=None,
         help="Path to the LQD_DNN package directory (default ../LQD_DNN relative to this script)",
     )
     ap.add_argument("--output-dir", default=None)
-    ap.add_argument("--data-only", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--data-only", action="store_true")
+    mode.add_argument("--dnn-only", action="store_true")
+    mode.add_argument("--with-dorqf", dest="dnn_only", action="store_false")
+    ap.set_defaults(dnn_only=True)
     ap.add_argument("--max-invalid-rate", type=float, default=0.001)
     ap.add_argument("--no-tune", action="store_true")
     ap.add_argument(
@@ -292,6 +299,12 @@ def main():
             "tuning_strategy": "independent one-time per scenario/N by default; --tune-each-rep overrides",
         }
     )
+    if args.dnn_only:
+        config["native_UQ"] = "DNN dropout percentiles"
+        config["DORQF_method"] = None
+        for name in ("r_author", "r_bridge", "rscript", "r_degrees", "r_fixed_degree",
+                     "dorqf_draws", "max_invalid_rate"):
+            config.pop(name, None)
     (out / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     if args.data_only:
         for j, scenario in enumerate(args.scenarios):
@@ -315,10 +328,11 @@ def main():
         return
     if not args.source_dir.exists():
         raise FileNotFoundError(f"LQD_DNN not found: {args.source_dir}")
-    if not args.r_bridge.is_file():
-        raise FileNotFoundError(f"R bridge not found: {args.r_bridge}")
-    if not args.r_author.is_file():
-        raise FileNotFoundError(f"R source not found: {args.r_author}")
+    if not args.dnn_only and not (args.r_bridge.is_file() and args.r_author.is_file()):
+        raise SystemExit(
+            "Paired estimation requires external R files. Supply --r-bridge and --r-author "
+            "(the estimator must return betagenmat), or use --dnn-only to skip DORQF."
+        )
     training, coverage_fn, integrator = load_models(args.source_dir)
     rows = []
     tuning_rows = []
@@ -398,38 +412,40 @@ def main():
                     fixed_points.append(dn["fixed_point"])
                     fixed_vars.append(dn["fixed_var"])
                     fixed_bounds.append(dn["fixed_bounds"])
-                print(
-                    f"[{scenario} N={n} rep {rep + 1}/{args.replications}] "
-                    f"DNN complete; fitting author DORQF...",
-                    flush=True,
-                )
-                info, coefpoint, coefdraws, r_wall = run_r(
-                    args.r_bridge, args.r_author, train, p, repfolder, args, unique_id
-                )
-                tic2 = time.perf_counter()
-                rg = np.random.default_rng(args.seed + unique_id * 101 + 89)
-                chosen = rg.choice(
-                    len(coefdraws), size=min(len(coefdraws), args.mc_passes), replace=False
-                )
-                degree = int(info["N1"])
-                m1 = float(info["m1"])
-                m2 = float(info["m2"])
-                gd, diag = transform_dorqf(coefdraws[chosen], test, p, degree, m1, m2, args.sigma)
-                gp, gdiag = transform_dorqf(coefpoint, test, p, degree, m1, m2, args.sigma)
-                gp = gp[0]
-                gq = dorqf_qpoint(coefpoint, test, p, degree, m1, m2)
+                if not args.dnn_only:
+                    print(
+                        f"[{scenario} N={n} rep {rep + 1}/{args.replications}] "
+                        f"DNN complete; fitting author DORQF...",
+                        flush=True,
+                    )
+                    info, coefpoint, coefdraws, r_wall = run_r(
+                        args.r_bridge, args.r_author, train, p, repfolder, args, unique_id
+                    )
+                    tic2 = time.perf_counter()
+                    rg = np.random.default_rng(args.seed + unique_id * 101 + 89)
+                    chosen = rg.choice(
+                        len(coefdraws), size=min(len(coefdraws), args.mc_passes), replace=False
+                    )
+                    degree = int(info["N1"])
+                    m1 = float(info["m1"])
+                    m2 = float(info["m2"])
+                    gd, diag = transform_dorqf(coefdraws[chosen], test, p, degree, m1, m2, args.sigma)
+                    gp, gdiag = transform_dorqf(coefpoint, test, p, degree, m1, m2, args.sigma)
+                    gp = gp[0]
+                    gq = dorqf_qpoint(coefpoint, test, p, degree, m1, m2)
                 dq = reconstruct_mean_quantile(
                     p, dn["test_point"], log_correction=0.5 * args.sigma**2, integrator=integrator
                 )
-                rtransform = time.perf_counter() - tic2
-                invalid = max(
-                    diag["nonpositive_derivative_rate"], gdiag["nonpositive_derivative_rate"]
-                )
-                if invalid > args.max_invalid_rate:
-                    raise RuntimeError(
-                        f"Invalid DORQF derivative rate {invalid:.3%} exceeds "
-                        f"{args.max_invalid_rate:.3%}; inspect {repfolder}"
+                if not args.dnn_only:
+                    rtransform = time.perf_counter() - tic2
+                    invalid = max(
+                        diag["nonpositive_derivative_rate"], gdiag["nonpositive_derivative_rate"]
                     )
+                    if invalid > args.max_invalid_rate:
+                        raise RuntimeError(
+                            f"Invalid DORQF derivative rate {invalid:.3%} exceeds "
+                            f"{args.max_invalid_rate:.3%}; inspect {repfolder}"
+                        )
                 dm, db = estimation_metrics(
                     test["mu"],
                     test["psi_y"],
@@ -439,16 +455,19 @@ def main():
                     coverage_fn=coverage_fn, true_qbar=test["qbar"],
                     point_qbar=dq,
                 )
-                gm, gb = estimation_metrics(
-                    test["mu"],
-                    test["psi_y"],
-                    gp,
-                    gd,
-                    p,
-                    coverage_fn=coverage_fn, true_qbar=test["qbar"],
-                    point_qbar=gq,
-                )
-                for model, metrics in [("DNN", dm), ("DORQF", gm)]:
+                estimates = {"DNN": (dm, dn["test_point"], db)}
+                if not args.dnn_only:
+                    gm, gb = estimation_metrics(
+                        test["mu"],
+                        test["psi_y"],
+                        gp,
+                        gd,
+                        p,
+                        coverage_fn=coverage_fn, true_qbar=test["qbar"],
+                        point_qbar=gq,
+                    )
+                    estimates["DORQF"] = (gm, gp, gb)
+                for model, (metrics, _, _) in estimates.items():
                     rows.append(
                         {
                             "scenario": scenario,
@@ -488,6 +507,8 @@ def main():
                             **metrics,
                         }
                     )
+                    if args.dnn_only:
+                        rows[-1] = {k: v for k, v in rows[-1].items() if not k.startswith("dorqf_")}
                 frame = pd.DataFrame(rows)
                 frame.to_csv(out / "results_by_run.csv", index=False)
                 if tuning_rows:
@@ -497,23 +518,26 @@ def main():
                         p,
                         test,
                         {
-                            "DNN": {
-                                "point": dn["test_point"],
-                                "lo": db["mean_lo"],
-                                "hi": db["mean_hi"],
-                            },
-                            "DORQF": {"point": gp, "lo": gb["mean_lo"], "hi": gb["mean_hi"]},
+                            model: {"point": point, "lo": bands["mean_lo"], "hi": bands["mean_hi"]}
+                            for model, (_, point, bands) in estimates.items()
                         },
                         group,
                     )
                     plot_dgp(p, test, group, scenario)
-                print(
-                    f"[{scenario} N={n} rep={rep + 1}] "
-                    f"MISE DNN {dm['mu_mise']:.4g}, DORQF {gm['mu_mise']:.4g} | "
-                    f"coverage DNN {dm['mean_coverage']:.3f}, DORQF {gm['mean_coverage']:.3f} | "
-                    f"{time.perf_counter() - tic:.1f}s",
-                    flush=True,
-                )
+                if args.dnn_only:
+                    print(
+                        f"[{scenario} N={n} rep={rep + 1}] MISE DNN {dm['mu_mise']:.4g} | "
+                        f"coverage DNN {dm['mean_coverage']:.3f} | {time.perf_counter() - tic:.1f}s",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"[{scenario} N={n} rep={rep + 1}] "
+                        f"MISE DNN {dm['mu_mise']:.4g}, DORQF {gm['mu_mise']:.4g} | "
+                        f"coverage DNN {dm['mean_coverage']:.3f}, DORQF {gm['mean_coverage']:.3f} | "
+                        f"{time.perf_counter() - tic:.1f}s",
+                        flush=True,
+                    )
             if fixed_eval is not None:
                 stats = diagnostic_from_refits(
                     fixed_points, fixed_vars, fixed_bounds, fixed_eval["mu"], p, scenario, n
@@ -549,13 +573,15 @@ def main():
         "dorqf_transform_sec",
         "dorqf_r_total_sec",
     ]
+    if args.dnn_only:
+        metric_cols = [c for c in metric_cols if not c.startswith("dorqf_")]
     summary = allrows.groupby(["scenario", "n", "model"])[metric_cols].agg(["mean", "std", "count"])
     summary.columns = ["_".join(k) for k in summary.columns]
     for k in metric_cols:
         summary[k + "_se"] = summary[k + "_std"] / np.sqrt(summary[k + "_count"])
     summary.to_csv(out / "summary_by_condition.csv")
     print(
-        "\nComparison summary:\n",
+        "\nDNN summary:\n" if args.dnn_only else "\nComparison summary:\n",
         allrows.groupby(["scenario", "n", "model"])[
             ["mu_mise", "centered_q_mise", "mean_coverage", "mean_width", "mean_interval_score"]
         ]
